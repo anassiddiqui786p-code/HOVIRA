@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">HOVIRA</string>
+    <string name="tagline">Control Beyond Touch.</string>
+    <string name="mode_b_title">Mode B: Controller for PC</string>
+    <string name="mode_c_title">Mode C: Touchless Android Control</string>
+    <string name="accessibility_service_description">HOVIRA touchless spatial interaction service translating hand gestures into OS navigation and taps.</string>
+    <string name="start_streaming">Start Tracking</string>
+    <string name="stop_streaming">Stop Tracking</string>
+    <string name="pc_ip_label">Laptop IP Address</string>
+    <string name="port_label">Port (Default: 54321)</string>
+    <string name="status_connected">Connected (Streaming 60 Hz)</string>
+    <string name="status_disconnected">Disconnected</string>
+</resources>
