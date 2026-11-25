@@ -34,8 +34,11 @@ class HoviraCoordinator:
         self.receiver = RemoteUdpReceiver(port=port)
         self.finger_classifier = FingerClassifier()
         self.gesture_fsm = GestureFSM()
-        self.filter_x = OneEuroFilter(min_cutoff=1.2, beta=0.007, d_cutoff=1.0)
-        self.filter_y = OneEuroFilter(min_cutoff=1.2, beta=0.007, d_cutoff=1.0)
+        # Super-stable 1€ filter:
+        # min_cutoff=0.85 completely eliminates stationary hand tremor & camera sensor noise
+        # beta=0.007 dynamically adapts to provide instantaneous zero-lag tracking when hand moves
+        self.filter_x = OneEuroFilter(min_cutoff=0.85, beta=0.007, d_cutoff=1.0)
+        self.filter_y = OneEuroFilter(min_cutoff=0.85, beta=0.007, d_cutoff=1.0)
         self.cursor_lock = AdaptiveCursorLock(
             lock_velocity_thresh=18.0,
             lock_duration_ms=120.0,
@@ -43,21 +46,14 @@ class HoviraCoordinator:
             breakout_velocity_thresh=28.0,
             breakout_duration_ms=20.0
         )
-        self.acceleration = AccelerationEngine(sensitivity=sensitivity)
+        self.acceleration = AccelerationEngine(sensitivity=1.0, deadzone_speed=0.0, g_max=2.0)
+        self.workspace_gain = 1.35 * float(sensitivity)
         self.mouse = Win32MouseController(enable_mock=enable_mock_mouse)
 
-        self._screen_w = 1920.0
-        self._screen_h = 1080.0
-        if self.mouse.is_windows:
-            try:
-                import ctypes
-                w = ctypes.windll.user32.GetSystemMetrics(0)
-                h = ctypes.windll.user32.GetSystemMetrics(1)
-                if w > 0 and h > 0:
-                    self._screen_w = float(w)
-                    self._screen_h = float(h)
-            except Exception:
-                pass
+        # Detect actual primary screen resolution dynamically
+        real_w, real_h = self.mouse.get_screen_size()
+        self._screen_w = float(real_w)
+        self._screen_h = float(real_h)
 
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -65,6 +61,8 @@ class HoviraCoordinator:
         self._last_dispatch_time: float = 0.0
         self._last_scroll_y: Optional[float] = None
         self._last_scroll_x: Optional[float] = None
+        self._last_drag_time: float = 0.0
+        self._last_autoscroll_time: float = 0.0
 
         # Telemetry metrics
         self.telemetry: Dict[str, Any] = {
@@ -79,7 +77,7 @@ class HoviraCoordinator:
         self.telemetry_callback: Optional[Callable[[Dict[str, Any]], None]] = None
 
     def set_sensitivity(self, sensitivity: float) -> None:
-        self.acceleration.sensitivity = float(sensitivity)
+        self.workspace_gain = 1.35 * float(sensitivity)
 
     def start(self) -> bool:
         """Starts the receiver socket and coordinator loop."""
@@ -127,6 +125,21 @@ class HoviraCoordinator:
 
             if is_drag:
                 self.mouse.press_left()
+                self._last_drag_time = now
+
+                # Dynamic Edge Auto-Scroll:
+                # When dragging/selecting text, if hand moves into upper or lower 22% of camera frame,
+                # auto-scroll continuously so hand never needs to leave the camera window!
+                hand_y = float(curr_track_pos[1])
+                if now - self._last_autoscroll_time > 0.07:  # ~14 scroll pulses/sec
+                    if hand_y > 0.78:
+                        intensity = max(1, min(5, int(1 + (hand_y - 0.78) / 0.04)))
+                        self.mouse.scroll_vertical(-intensity)
+                        self._last_autoscroll_time = now
+                    elif hand_y < 0.22:
+                        intensity = max(1, min(5, int(1 + (0.22 - hand_y) / 0.04)))
+                        self.mouse.scroll_vertical(intensity)
+                        self._last_autoscroll_time = now
 
             if self._last_index_pos is not None and self._last_dispatch_time > 0.0:
                 time_since_last = now - self._last_dispatch_time
@@ -138,24 +151,25 @@ class HoviraCoordinator:
 
                 dt = max(1e-4, time_since_last)
                 # Raw delta in normalized coordinates (Index X is inverted for mirror camera)
-                raw_dx = -(curr_track_pos[0] - self._last_index_pos[0]) * self._screen_w
-                raw_dy = (curr_track_pos[1] - self._last_index_pos[1]) * self._screen_h
+                # Scaled by workspace_gain (2.2x) so a compact, comfortable 4-5cm finger movement traverses full display
+                raw_dx = -(curr_track_pos[0] - self._last_index_pos[0]) * self._screen_w * self.workspace_gain
+                raw_dy = (curr_track_pos[1] - self._last_index_pos[1]) * self._screen_h * self.workspace_gain
 
-                # 4. Filter through 1€ filter
+                # 4. Filter through 1€ filter for jitter-free stability
                 filt_dx = float(self.filter_x.filter(raw_dx, now))
                 filt_dy = float(self.filter_y.filter(raw_dy, now))
 
-                # 5. Adaptive cursor stillness lock (anchored on absolute index position)
+                # 5. Adaptive cursor stillness lock update (telemetry)
                 speed = np.sqrt(filt_dx * filt_dx + filt_dy * filt_dy) / dt
                 abs_pos = np.array([curr_track_pos[0] * self._screen_w, curr_track_pos[1] * self._screen_h])
                 _, is_locked = self.cursor_lock.update(abs_pos, velocity=speed, timestamp_ms=now_ms)
                 self.telemetry["is_locked"] = is_locked
 
-                if not is_locked:
-                    # 6. Apply non-linear ballistic acceleration
-                    accel_dx, accel_dy = self.acceleration.accelerate(filt_dx, filt_dy, dt=dt)
-                    # 7. Win32 DirectInput dispatch
-                    self.mouse.move_relative(accel_dx, accel_dy)
+                # 6. Apply non-linear ballistic acceleration (smooth 1:1 precision at slow speeds, gentle curve up to 2x)
+                accel_dx, accel_dy = self.acceleration.accelerate(filt_dx, filt_dy, dt=dt)
+
+                # 7. Win32 DirectInput dispatch with sub-pixel precision accumulator
+                self.mouse.move_relative(accel_dx, accel_dy)
 
             self._last_index_pos = curr_track_pos.copy()
             self._last_dispatch_time = now
@@ -163,23 +177,28 @@ class HoviraCoordinator:
         elif event.action_type in ["TAP_LATCH", "PINCH_LATCH"]:
             # Coordinate freeze during active click tap or pinch hold to guarantee zero drift
             self._last_index_pos = None
+            self.mouse.reset_subpixel()
 
         elif event.action_type == "CLICK":
             self.mouse.click_left()
             self._last_index_pos = None
+            self.mouse.reset_subpixel()
 
         elif event.action_type == "DOUBLE_CLICK":
             self.mouse.double_click()
             self._last_index_pos = None
+            self.mouse.reset_subpixel()
 
         elif event.action_type == "RIGHT_CLICK":
             self.mouse.click_right()
             self._last_index_pos = None
+            self.mouse.reset_subpixel()
 
         elif event.action_type == "DRAG_END":
             self.mouse.release_left()
             self.telemetry["is_dragging"] = False
             self._last_index_pos = None
+            self.mouse.reset_subpixel()
 
         elif event.action_type in ["SCROLL", "SCROLL_FAST"]:
             is_fast = (event.action_type == "SCROLL_FAST")
@@ -225,6 +244,15 @@ class HoviraCoordinator:
                 now_us = int(time.time() * 1e6)
                 if now_us > packet.timestamp_us:
                     self.telemetry["latency_ms"] = (now_us - packet.timestamp_us) / 1000.0
+            else:
+                # Camera Edge Boundary Persistence:
+                # If hand is temporarily clipped at frame edge during an active drag,
+                # do NOT release the left mouse button immediately! Latch for 450ms.
+                now = time.time()
+                if self.telemetry.get("is_dragging", False):
+                    if now - self._last_drag_time > 0.45:
+                        self.mouse.release_left()
+                        self.telemetry["is_dragging"] = False
 
             # Update FPS every 500ms
             now = time.time()

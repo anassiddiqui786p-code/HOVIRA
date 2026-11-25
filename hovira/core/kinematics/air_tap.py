@@ -19,11 +19,11 @@ class AirTapDetector:
     Maintains coordinate lock during tap execution to guarantee zero cursor drift.
     """
 
-    MIN_DEFLECTION_DEG = 10.0      # Angular deflection from baseline to initiate tap latch
-    PEAK_DEFLECTION_DEG = 20.0     # Minimum peak deflection required for valid tap
-    MIN_FLEX_VELOCITY = 120.0      # Min angular velocity (deg/s) on down-stroke
-    MAX_TAP_DURATION_MS = 260.0    # Maximum elapsed time for complete tap-and-rebound cycle
-    MIN_TAP_DURATION_MS = 40.0     # Minimum elapsed time to filter optical noise
+    MIN_DEFLECTION_DEG = 8.0       # Angular deflection from baseline to initiate tap latch
+    PEAK_DEFLECTION_DEG = 16.0     # Minimum peak deflection required for valid tap
+    MIN_FLEX_VELOCITY = 100.0      # Min angular velocity (deg/s) on down-stroke
+    MAX_TAP_DURATION_MS = 250.0    # Maximum elapsed time for complete tap-and-rebound cycle
+    MIN_TAP_DURATION_MS = 30.0     # Minimum elapsed time to filter optical noise
     RETURN_TOLERANCE_DEG = 8.0     # Return angle within baseline + tolerance (<= 8 deg deflection)
     DOUBLE_TAP_WINDOW_MS = 340.0   # Window between successive taps for double-click
 

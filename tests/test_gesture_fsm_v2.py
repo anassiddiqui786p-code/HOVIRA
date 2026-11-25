@@ -192,6 +192,36 @@ def test_v2_drag_latch_and_release():
     assert event3.action_type == "DRAG_MOVE"
     assert fsm.is_dragging
 
+
+def test_v2_instant_drag_catch_on_movement():
+    """Verifies that pinch + immediate movement triggers DRAG_MOVE without timer wait."""
+    fsm = GestureFSM()
+    t_us = 1_000_000
+
+    lm = _create_mock_hand_landmarks(thumb_index_dist=0.12)
+    f_res = FingerClassificationResult(
+        states=(FingerState.FOLDED, FingerState.EXTENDED, FingerState.FOLDED, FingerState.FOLDED, FingerState.FOLDED),
+        is_extended=(False, True, False, False, False),
+        flexion_angles=(30.0, 15.0, 140.0, 140.0, 140.0),
+        palm_scale=0.3,
+        confidence=1.0,
+        curl_angles=(30.0, 15.0, 135.0, 135.0, 135.0)
+    )
+
+    # Initial pinch frame: latched
+    ev1 = fsm.evaluate(lm, f_res, t_us)
+    assert ev1.action_type == "PINCH_LATCH"
+
+    # Next frame only 30ms later (well below 200ms timer), but finger has moved by 0.03
+    lm_moved = lm.copy()
+    lm_moved[LandmarkIndex.INDEX_TIP] = lm[LandmarkIndex.INDEX_TIP] + np.array([0.03, 0.03, 0.0], dtype=np.float32)
+    t_us += 30_000
+
+    ev2 = fsm.evaluate(lm_moved, f_res, t_us)
+    # Instant catch triggers DRAG_MOVE immediately!
+    assert ev2.action_type == "DRAG_MOVE"
+    assert ev2.gesture_id == GestureID.G_DRAG_DROP
+
     # Frame 4: Release pinch
     t_us += 50_000
     lm_released = _create_mock_hand_landmarks(thumb_index_dist=0.60)

@@ -21,13 +21,30 @@ android {
         noCompress += "task"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = file("hovira-release-key.jks")
+            storePassword = "HoviraPass2026!"
+            keyAlias = "hovira_key"
+            keyPassword = "HoviraPass2026!"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = true
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = true
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        debug {
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

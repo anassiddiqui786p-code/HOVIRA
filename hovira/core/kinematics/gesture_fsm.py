@@ -39,10 +39,10 @@ class GestureFSM:
     Manages air-tap recognition, click debouncing, pinch duration latching, and scroll velocity.
     """
 
-    PINCH_ENGAGE_THRESHOLD = 0.20      # Normalized pinch distance to engage
-    PINCH_RELEASE_THRESHOLD = 0.32     # Normalized pinch distance to release
-    CLICK_MAX_DURATION_MS = 220.0      # Pinch < 220ms is a single click
-    DRAG_MIN_DURATION_MS = 280.0       # Pinch > 280ms becomes a drag
+    PINCH_ENGAGE_THRESHOLD = 0.22      # Normalized pinch distance to engage (natural reach)
+    PINCH_RELEASE_THRESHOLD = 0.30     # Normalized pinch distance to release
+    CLICK_MAX_DURATION_MS = 200.0      # Pinch < 200ms is a single click
+    DRAG_MIN_DURATION_MS = 200.0       # Pinch > 200ms becomes a drag (or instant on displacement)
     DOUBLE_CLICK_WINDOW_MS = 340.0     # Two clicks within 340ms triggers double click
     PAUSE_HOLD_DURATION_MS = 1000.0    # Open palm held > 1000ms toggles pause
     RIGHT_CLICK_COOLDOWN_MS = 350.0    # Cooldown between successive right clicks
@@ -169,14 +169,17 @@ class GestureFSM:
                     self._pinch_anchor_coord = landmarks[LandmarkIndex.INDEX_TIP].copy()
 
                 elapsed_ms = (timestamp_us - self._pinch_start_time_us) / 1000.0
-                if elapsed_ms >= self.DRAG_MIN_DURATION_MS:
+                disp = float(np.linalg.norm(landmarks[LandmarkIndex.INDEX_TIP] - self._pinch_anchor_coord)) if self._pinch_anchor_coord is not None else 0.0
+
+                # Instant catch: If finger moves (>0.014 displacement) OR held > DRAG_MIN_DURATION_MS, enter DRAG_MOVE!
+                if disp > 0.014 or elapsed_ms >= self.DRAG_MIN_DURATION_MS:
                     self._is_dragging = True
                     return GestureEvent(GestureID.G_DRAG_DROP, "DRAG_MOVE", {
                         "cursor_coord": landmarks[LandmarkIndex.INDEX_TIP].copy(),
                         "anchor_coord": self._pinch_anchor_coord
                     }, timestamp_us)
                 else:
-                    # Pinch latched while evaluating click vs drag; freeze cursor
+                    # Pinch latched while evaluating click vs drag; freeze cursor anchor
                     return GestureEvent(GestureID.G_CURSOR_STOP, "PINCH_LATCH", {
                         "anchor_coord": self._pinch_anchor_coord
                     }, timestamp_us)

@@ -35,6 +35,8 @@ class Win32MouseController:
         self._is_right_pressed = False
         self._mock_pos = (500, 500)
         self.mock_history = []
+        self._subpixel_x = 0.0
+        self._subpixel_y = 0.0
 
         if self.is_windows:
             self._attach_interactive_desktop()
@@ -135,11 +137,36 @@ class Win32MouseController:
                 pass
 
     def move_relative(self, dx: float, dy: float) -> None:
-        """Injects relative cursor movement in mickeys (pixels)."""
-        idx = int(round(dx))
-        idy = int(round(dy))
-        if idx != 0 or idy != 0:
-            self._send_mouse_input(idx, idy, self.MOUSEEVENTF_MOVE)
+        """
+        Injects relative cursor movement with sub-pixel precision accumulation.
+        Preserves micro-displacements (<1px) without premature integer truncation.
+        """
+        self._subpixel_x += float(dx)
+        self._subpixel_y += float(dy)
+        step_x = int(self._subpixel_x)
+        step_y = int(self._subpixel_y)
+        self._subpixel_x -= step_x
+        self._subpixel_y -= step_y
+
+        if step_x != 0 or step_y != 0:
+            self._send_mouse_input(step_x, step_y, self.MOUSEEVENTF_MOVE)
+
+    def reset_subpixel(self) -> None:
+        """Resets subpixel accumulation register (e.g. on click anchor or re-center)."""
+        self._subpixel_x = 0.0
+        self._subpixel_y = 0.0
+
+    def get_screen_size(self) -> Tuple[int, int]:
+        """Returns primary display resolution (width, height) aware of active desktop."""
+        if self.is_windows:
+            try:
+                w = ctypes.windll.user32.GetSystemMetrics(0)  # SM_CXSCREEN
+                h = ctypes.windll.user32.GetSystemMetrics(1)  # SM_CYSCREEN
+                if w > 0 and h > 0:
+                    return int(w), int(h)
+            except Exception:
+                pass
+        return 1366, 768
 
     def move_absolute_normalized(self, norm_x: float, norm_y: float) -> None:
         """

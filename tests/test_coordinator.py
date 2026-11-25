@@ -80,3 +80,32 @@ def test_coordinator_pinch_click(mock_coordinator):
         if ev["flags"] & (mock_coordinator.mouse.MOUSEEVENTF_LEFTDOWN | mock_coordinator.mouse.MOUSEEVENTF_LEFTUP)
     ]
     assert len(left_events) >= 2
+
+
+def test_coordinator_drag_and_autoscroll(mock_coordinator):
+    """Verifies that dragging in lower frame margin automatically triggers wheel scrolling."""
+    lm = _make_index_only_landmarks()
+    # Shift entire hand into lower camera zone (hand_y > 0.80)
+    lm_lower = lm + np.array([0.0, 0.58, 0.0], dtype=np.float32)
+    mock_coordinator.process_frame(lm_lower, timestamp_us=1000000)
+
+    # Pinch engaged
+    lm_pinched = lm_lower.copy()
+    lm_pinched[LandmarkIndex.THUMB_TIP] = lm_pinched[LandmarkIndex.INDEX_TIP] + np.array([0.0, -0.01, 0.0], dtype=np.float32)
+
+    mock_coordinator.process_frame(lm_pinched, timestamp_us=1050000)
+    time.sleep(0.22)
+
+    # Move slightly to engage instant drag and autoscroll in lower zone
+    lm_pinched[LandmarkIndex.INDEX_TIP] += np.array([0.02, 0.02, 0.0], dtype=np.float32)
+    lm_pinched[LandmarkIndex.THUMB_TIP] += np.array([0.02, 0.02, 0.0], dtype=np.float32)
+    mock_coordinator.process_frame(lm_pinched, timestamp_us=1300000)
+
+    # Wheel events should have been dispatched due to edge auto-scroll
+    wheel_events = [
+        ev for ev in mock_coordinator.mouse.mock_history
+        if ev["flags"] & mock_coordinator.mouse.MOUSEEVENTF_WHEEL
+    ]
+    assert len(wheel_events) > 0
+    # Negative delta = scroll down
+    assert wheel_events[0]["data"] < 0

@@ -16,9 +16,9 @@ class AccelerationEngine:
     def __init__(
         self,
         sensitivity: float = 1.0,
-        deadzone_speed: float = 8.0,      # px/s or normalized speed below which output is 0
-        g_max: float = 3.2,               # Maximum ballistic speed multiplier
-        v_mid: float = 400.0,             # Midpoint velocity for sigmoid inflection (px/s)
+        deadzone_speed: float = 0.0,      # Default 0.0: sub-pixel micro-movements are never suppressed
+        g_max: float = 2.0,               # Maximum ballistic speed multiplier (ergonomic, non-erratic cap)
+        v_mid: float = 380.0,             # Midpoint velocity for sigmoid inflection (px/s)
         sigma: float = 120.0,             # Curve smoothness
     ):
         self.sensitivity = float(sensitivity)
@@ -28,11 +28,15 @@ class AccelerationEngine:
         self.sigma = float(sigma)
 
     def compute_acceleration_gain(self, speed: float) -> float:
-        """Computes sigmoid gain multiplier G(V)."""
-        if speed <= self.deadzone_speed:
+        """Computes smooth, precision-preserving ballistic gain multiplier G(V)."""
+        if self.deadzone_speed > 0.0 and speed <= self.deadzone_speed:
             return 0.0
 
-        # Sigmoid transfer function
+        # At slow precision speeds (< 100 px/s), maintain calm 1:1 precision mapping
+        if speed <= 100.0:
+            return 1.0
+
+        # Sigmoid transfer function smoothly blending from 1.0 up to g_max
         try:
             exp_term = math.exp(-((speed - self.v_mid) / self.sigma))
             gain = 1.0 + (self.g_max - 1.0) / (1.0 + exp_term)
